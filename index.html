@@ -78,10 +78,36 @@
       frame.src = APP_URL;
 
       // Keeps a backup copy of the PMI Fleet sign-in for the app frame (see "Remembering the sign-in" in App.html).
+      // The sign-in lasts for years, so only our own app frame may read or change the copy. Both checks must pass:
+      // 1. The message comes from inside the app frame on this page: e.source is that frame's window, or a
+      //    window nested in it, found by walking .parent at most APP_FRAME_DEPTH steps. A page that opened this
+      //    one as a popup, a page that frames this one, or any frame that is not ours never qualifies.
+      // 2. Its origin is exactly PMI Fleet's own Apps Script sandbox host. The app's HTML runs there;
+      //    script.google.com only hosts Google's wrapper and never sends these messages. The host is the
+      //    "sandboxHost" value in the page served at APP_URL (README: "Sign-in backup").
       var TOKEN_KEY = 'pmiFleetSession';
-      var APP_FRAME_ORIGIN = /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/;
+      var APP_FRAME_ORIGINS = ['https://n-37ujsiuucvrzhghq2qyfqvcogcnyagzsdqoksyi-0lu-script.googleusercontent.com'];
+      var APP_FRAME_DEPTH = 5;
+      function insideAppFrame(w) {
+        var mine = frame.contentWindow;
+        if (!w || !mine) return false;
+        for (var i = 0; i <= APP_FRAME_DEPTH; i++) {
+          if (w === mine) return true;
+          var up = null;
+          try { up = w.parent; } catch (x) { return false; }
+          if (!up || up === w) return false;   // reached a top-level window
+          w = up;
+        }
+        return false;
+      }
       window.addEventListener('message', function (e) {
-        if (!APP_FRAME_ORIGIN.test(e.origin) || !e.data || typeof e.data !== 'object') return;
+        if (!e.data || typeof e.data !== 'object' || String(e.data.type).indexOf('pmi-fleet:') !== 0) return;
+        if (!insideAppFrame(e.source)) return;
+        if (APP_FRAME_ORIGINS.indexOf(e.origin) < 0) {
+          // Our own frame, but not the expected host: Google may have moved the sandbox. Say so, give nothing.
+          try { console.warn('PMI Fleet: sign-in message from ' + e.origin + ' ignored; APP_FRAME_ORIGINS may need it.'); } catch (x) {}
+          return;
+        }
         if (e.data.type === 'pmi-fleet:get-token') {
           var t = null;
           try { t = localStorage.getItem(TOKEN_KEY); } catch (x) {}
